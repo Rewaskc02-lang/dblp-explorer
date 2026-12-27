@@ -92,7 +92,7 @@ The API opens the database read-only. [The architecture notes](docs/architecture
 - DBLP adds papers for years after they appear, so the newest years are incomplete. The charts mark them or leave them out.
 - "Papers about ..." questions search by meaning and keywords only with the author's own database file, because the search index is tied to it. With the sample or a database you build, they find titles that contain every word of the topic.
 - A model can write a wrong query. Check the query shown under the answer.
-- Tested on Windows and, through GitHub Actions, on Ubuntu. Not tested on macOS.
+- The sample setup is tested on Ubuntu, Windows, and macOS.
 
 On [DBLP-QA](https://ceur-ws.org/Vol-4187/short-06.pdf), 50 questions about what papers say, the title search put the right paper first for 9. The authors' own system, which also searches abstracts, did so for 44. [The report](reports/dblp_qa_benchmark_comparison.md) explains why.
 
