@@ -1,5 +1,5 @@
 import { api, type ResearcherCatalogItem } from '../api'
-import { CopyLinkButton, PrintButton } from '../components/Actions'
+import { CopyLinkButton, CsvButton, PrintButton } from '../components/Actions'
 import { DataTable, Pagination, PastLastPage } from '../components/DataTable'
 import { Loading, Name, PageHeader } from '../components/Page'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
@@ -27,12 +27,19 @@ export default function Researchers() {
     limit, offset,
   }
   const state = useResource(`researchers:${JSON.stringify(params)}`, s => api.researchersCatalog(params, s))
+  const shown = state.data && offset < state.data.total ? state.data.items : []
   const filtered = filters.q || filters.career_stage !== 'All' || filters.min_publications !== '1'
 
   return (
     <>
       <PageHeader title="Researchers" note="Everyone with a paper in DBLP. A number after a name tells people with the same name apart.">
         <CopyLinkButton />
+        <CsvButton name="researchers shown" label="Export shown rows as CSV" rows={shown} columns={[
+          { label: 'Name', value: p => p.name },
+          { label: 'Most frequent topic', value: p => p.primary_topic },
+          { label: 'Years publishing', value: p => p.career_span },
+          { label: 'Papers', value: p => p.papers },
+        ]} />
         <PrintButton />
       </PageHeader>
       <div className="search" data-large>

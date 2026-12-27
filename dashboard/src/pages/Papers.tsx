@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, type Author, type Topic } from '../api'
-import { CopyLinkButton, PrintButton } from '../components/Actions'
+import { CopyLinkButton, CsvButton, PrintButton } from '../components/Actions'
 import { Pagination, PastLastPage } from '../components/DataTable'
 import { RecordList } from '../components/Lists'
 import { Empty, Loading, PageHeader } from '../components/Page'
@@ -49,12 +49,21 @@ export default function Papers() {
   }
   const reversed = Boolean(params.start_year && params.end_year && params.start_year > params.end_year)
   const state = useResource(`papers:${JSON.stringify(params)}`, s => api.publicationsSearch(params, s))
+  const shown = state.data && offset < state.data.total ? state.data.items : []
   const filtered = filters.q || filters.author_id || filters.venue_id || filters.topic_id || filters.start_year || filters.end_year
 
   return (
     <>
       <PageHeader title="Papers" note={`Search ${corpus ? `${compact(corpus.total_publications)} ` : ''}titles, or narrow them by researcher, topic and year`}>
         <CopyLinkButton />
+        <CsvButton name="papers shown" label="Export shown rows as CSV" rows={shown} columns={[
+          { label: 'Title', value: p => p.title },
+          { label: 'Authors', value: p => p.authors.map(a => a.name).join('; ') },
+          { label: 'Year', value: p => p.year },
+          { label: 'Venue', value: p => p.venue_name },
+          { label: 'Type', value: p => p.type },
+          { label: 'DBLP link', value: p => p.dblp_url },
+        ]} />
         <PrintButton />
       </PageHeader>
       <div className="search" data-large>

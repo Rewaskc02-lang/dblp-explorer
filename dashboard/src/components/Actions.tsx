@@ -31,7 +31,7 @@ export const PrintButton = () => <button type="button" onClick={() => window.pri
 
 type CsvColumn<T> = { label: string; value: (row: T) => unknown }
 
-export function CsvButton<T>({ name, rows, columns }: { name: string; rows: T[]; columns: CsvColumn<T>[] }) {
+export function CsvButton<T>({ name, rows, columns, label = 'Export CSV' }: { name: string; rows: T[]; columns: CsvColumn<T>[]; label?: string }) {
   const download = () => {
     const cell = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`
     const csv = [columns.map(c => cell(c.label)), ...rows.map(r => columns.map(c => cell(c.value(r))))].map(r => r.join(',')).join('\n')
@@ -42,5 +42,5 @@ export function CsvButton<T>({ name, rows, columns }: { name: string; rows: T[];
     link.click()
     URL.revokeObjectURL(url)
   }
-  return <button type="button" onClick={download} disabled={!rows.length}>Export CSV</button>
+  return <button type="button" onClick={download} disabled={!rows.length}>{label}</button>
 }
