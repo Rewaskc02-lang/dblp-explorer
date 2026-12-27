@@ -45,6 +45,8 @@ const PROFILES: Record<string, (id: string) => React.JSX.Element> = {
   papers: id => <PaperDetail key={id} id={id} />,
 }
 
+const currentPath = () => location.pathname.replace(/\/$/, '') || '/'
+
 function page(path: string, search: string) {
   const profile = path.match(/^\/(authors|venues|topics|papers)\/(\d+)\/?$/)
   if (profile) return PROFILES[profile[1]](profile[2])
@@ -53,7 +55,7 @@ function page(path: string, search: string) {
 }
 
 export default function App() {
-  const [route, setRoute] = useState(() => ({ path: location.pathname, search: location.search }))
+  const [route, setRoute] = useState(() => ({ path: currentPath(), search: location.search }))
   const [menu, setMenu] = useState(false)
   const [command, setCommand] = useState(false)
   const [corpus, setCorpus] = useState<Corpus>()
@@ -72,7 +74,7 @@ export default function App() {
 
   useEffect(() => {
     const change = () => {
-      setRoute({ path: location.pathname, search: location.search })
+      setRoute({ path: currentPath(), search: location.search })
       setMenu(false)
       window.scrollTo(0, 0)
     }
@@ -118,7 +120,7 @@ export default function App() {
                 <div key={i}>
                   {group.title && <p>{group.title}</p>}
                   {group.links.map(({ path, label }) => (
-                    <a key={path} href={path} aria-current={(path === '/' ? route.path === '/' : route.path.startsWith(path)) ? 'page' : undefined}>{label}</a>
+                    <a key={path} href={path} aria-current={(route.path === path || (path !== '/' && route.path.startsWith(path + '/'))) ? 'page' : undefined}>{label}</a>
                   ))}
                 </div>
               ))}
