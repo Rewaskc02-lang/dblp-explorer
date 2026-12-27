@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type AuthorProfile as Profile, type CareerIntelligence } from '../api'
-import { BoardButton, PrintButton } from '../components/Actions'
+import { BoardButton, CsvButton, PrintButton } from '../components/Actions'
 import { RankList, RecordList } from '../components/Lists'
 import { NetworkGraph } from '../components/NetworkGraph'
 import { Columns, Loading, Name, PageHeader, Section } from '../components/Page'
@@ -32,6 +32,14 @@ function Author({ id, a }: { id: string; a: Profile }) {
       <PageHeader title={a.name} note={`${count(a.total_publications, 'paper')} with ${count(a.collaborator_count, 'coauthor')}, ${years(a.first_publication_year, a.last_publication_year)}`}>
         <BoardButton item={{ key: `researcher:${a.id}`, type: 'researcher', id: a.id, title: a.name, subtitle: count(a.total_publications, 'paper'), href: `/authors/${a.id}` }} />
         <a className="button" href={`/network?author=${id}`}>Open network</a>
+        <CsvButton name={`${a.name} per year`} rows={perYear} columns={[
+          { label: 'Year', value: y => y.year },
+          { label: 'Papers', value: y => y.papers },
+          { label: 'Change %', value: y => y.change },
+          { label: 'With coauthors', value: y => y.together },
+          { label: 'Alone', value: y => y.alone },
+          { label: 'Coauthors per paper', value: y => y.coauthors },
+        ]} />
         <PrintButton />
       </PageHeader>
       <Columns>
