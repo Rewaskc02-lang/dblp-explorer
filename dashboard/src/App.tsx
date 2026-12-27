@@ -47,7 +47,11 @@ const PROFILES: Record<string, (id: string) => React.JSX.Element> = {
 
 function page(path: string, search: string) {
   const profile = path.match(/^\/(authors|venues|topics|papers)\/(\d+)\/?$/)
-  if (profile) return PROFILES[profile[1]](profile[2])
+  if (profile) {
+    const [, kind, id] = profile
+    const names: Record<string, string> = { authors: 'researcher', venues: 'venue', topics: 'topic', papers: 'paper' }
+    return <Suspense key={path} fallback={<Loading pageTitle={`Loading ${names[kind]}`} />}>{PROFILES[kind](id)}</Suspense>
+  }
   if (path === '/network') return <Network search={search} />
   return LISTS[path]?.() ?? <><PageHeader title="Page not found" /><Empty><p>There is no page at this address.</p><a className="button" href="/">Open the overview</a></Empty></>
 }

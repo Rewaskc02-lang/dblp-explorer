@@ -33,7 +33,8 @@ export function Section({ title, note, action, id, children }: { title: string; 
 /** Main column with a narrow list beside it. The list moves below on small screens. */
 export const Columns = ({ children }: { children: ReactNode }) => <div className="columns">{children}</div>
 
-export function Loading({ error, retry, lines = 5 }: { error?: string; retry?: () => void; lines?: number }) {
+export function Loading({ error, retry, lines = 5, pageTitle }: { error?: string; retry?: () => void; lines?: number; pageTitle?: string }) {
+  usePageTitle(pageTitle)
   if (error) {
     return (
       <div className="message" role="alert">
