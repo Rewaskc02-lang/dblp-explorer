@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type AuthorProfile as Profile, type CareerIntelligence } from '../api'
-import { BoardButton, PrintButton } from '../components/Actions'
-import { RankList, RecordList } from '../components/Lists'
+import { BoardButton, CsvButton, PrintButton } from '../components/Actions'
+import { MoreItemsButton, RankList, RecordList } from '../components/Lists'
 import { NetworkGraph } from '../components/NetworkGraph'
-import { Columns, Loading, Name, PageHeader, Section } from '../components/Page'
+import { Columns, Loading, MissingRecord, Name, PageHeader, Section, usePageTitle } from '../components/Page'
 import { usePartialNote, YearChart } from '../components/YearChart'
 import { useResource } from '../hooks/useResource'
 import { count, full, percent, years } from '../lib/format'
@@ -13,6 +13,8 @@ const SHOWN = 10
 
 export default function AuthorProfile({ id }: { id: string }) {
   const state = useResource(`author:${id}`, s => api.author(id, s))
+  usePageTitle(state.status === 404 ? undefined : state.data ? undefined : state.error ? 'Could not load researcher' : 'Loading researcher')
+  if (state.status === 404) return <MissingRecord kind="Researcher" />
   if (!state.data) return <Loading {...state} lines={10} />
   return <Author id={id} a={state.data} />
 }
@@ -32,12 +34,20 @@ function Author({ id, a }: { id: string; a: Profile }) {
       <PageHeader title={a.name} note={`${count(a.total_publications, 'paper')} with ${count(a.collaborator_count, 'coauthor')}, ${years(a.first_publication_year, a.last_publication_year)}`}>
         <BoardButton item={{ key: `researcher:${a.id}`, type: 'researcher', id: a.id, title: a.name, subtitle: count(a.total_publications, 'paper'), href: `/authors/${a.id}` }} />
         <a className="button" href={`/network?author=${id}`}>Open network</a>
+        <CsvButton name={`${a.name} per year`} rows={perYear} columns={[
+          { label: 'Year', value: y => y.year },
+          { label: 'Papers', value: y => y.papers },
+          { label: 'Change %', value: y => y.change },
+          { label: 'With coauthors', value: y => y.together },
+          { label: 'Alone', value: y => y.alone },
+          { label: 'Coauthors per paper', value: y => y.coauthors },
+        ]} />
         <PrintButton />
       </PageHeader>
       <Columns>
         <div>
           <Section id="publications" title="Papers each year" note={partial}>
-            <YearChart caption={`Papers by ${a.name} per year`} height={240} data={perYear} onYear={y => navigate(`${papersLink}&start_year=${y}&end_year=${y}`)} modes={[
+            <YearChart caption={`Papers by ${a.name} per year`} height={240} data={perYear} yearHref={y => `${papersLink}&start_year=${y}&end_year=${y}`} modes={[
               { id: 'papers', label: 'Papers', series: [{ key: 'papers', label: 'Papers' }] },
               { id: 'alone', label: 'Alone or together', series: [{ key: 'together', label: 'With coauthors' }, { key: 'alone', label: 'Alone' }] },
               { id: 'coauthors', label: 'Coauthors per paper', kind: 'lines', series: [{ key: 'coauthors', label: 'Coauthors per paper' }], format: n => n.toFixed(1) },
@@ -48,14 +58,14 @@ function Author({ id, a }: { id: string; a: Profile }) {
         </div>
         <div>
           <Section id="collaborators" title="Closest coauthors" note="Papers written together">
-            <RankList empty="No coauthors recorded." items={a.collaborators.map(c => ({ key: c.author_id, href: `/authors/${c.author_id}`, label: c.name, value: full(c.shared_papers) }))} />
+            <RankList listName="closest coauthors" empty="No coauthors recorded." items={a.collaborators.map(c => ({ key: c.author_id, href: `/authors/${c.author_id}`, label: c.name, value: full(c.shared_papers) }))} />
           </Section>
           <Section id="venues" title="Main venues">
-            <RankList empty="No venues recorded." items={a.top_venues.map(v => ({ key: v.venue_id, href: `/venues/${v.venue_id}`, label: v.name, value: full(v.papers) }))} />
+            <RankList listName="main venues" empty="No venues recorded." items={a.top_venues.map(v => ({ key: v.venue_id, href: `/venues/${v.venue_id}`, label: v.name, value: full(v.papers) }))} />
           </Section>
           {a.primary_topics && a.primary_topics.length > 0 && (
             <Section title="Topics" note="Matched from words in the titles">
-              <RankList items={a.primary_topics.map(t => ({ key: t.topic_id, href: `/topics/${t.topic_id}`, label: t.topic_name, value: full(t.publication_count) }))} />
+              <RankList listName="topics" items={a.primary_topics.map(t => ({ key: t.topic_id, href: `/topics/${t.topic_id}`, label: t.topic_name, value: full(t.publication_count) }))} />
             </Section>
           )}
         </div>
@@ -89,7 +99,7 @@ function NewestPapers({ id, name, link }: { id: string; name: string; link: stri
   return (
     <Section id="papers" title="Newest papers" action={total > items.length && <a href={link}>All {full(total)} papers</a>}>
       {items.length ? <RecordList papers={all ? items : items.slice(0, SHOWN)} highlight={Number(id)} /> : <p className="note">DBLP has no papers for {name}.</p>}
-      {items.length > SHOWN && <button type="button" className="plain more" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show ${items.length}`}</button>}
+      {items.length > SHOWN && <MoreItemsButton expanded={all} label={all ? 'Show fewer' : `Show ${items.length}`} listName="newest papers" onClick={() => setAll(!all)} />}
     </Section>
   )
 }
@@ -123,6 +133,6 @@ function WhenVisible({ children }: { children: ReactNode }) {
 function ProfileGraph({ id }: { id: string }) {
   const state = useResource(`profile-graph:${id}`, s => api.graph(new URLSearchParams({ author_id: id, limit: '21' }), s))
   if (!state.data) return <Loading {...state} />
-  if (!state.data.edges.length) return <p className="note">No coauthors recorded, so there is no network to draw.</p>
+  if (!state.data.edges.length) return <p className="note profile-network-empty">No coauthors recorded, so there is no network to draw.</p>
   return <NetworkGraph graph={state.data} compact onCenterNode={next => navigate(`/network?author=${next}`)} />
 }

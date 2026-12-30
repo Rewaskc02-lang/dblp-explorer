@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { api, type Overview as Corpus } from './api'
 import { Empty, Loading, PageHeader } from './components/Page'
 import { CorpusContext } from './lib/corpus'
+import { navigate } from './lib/navigate'
 import { useTheme, type Theme } from './lib/theme'
 
 const CommandPalette = lazy(() => import('./components/CommandPalette').then(m => ({ default: m.CommandPalette })))
@@ -45,26 +46,41 @@ const PROFILES: Record<string, (id: string) => React.JSX.Element> = {
   papers: id => <PaperDetail key={id} id={id} />,
 }
 
+const currentPath = () => location.pathname.replace(/\/$/, '') || '/'
+
 function page(path: string, search: string) {
   const profile = path.match(/^\/(authors|venues|topics|papers)\/(\d+)\/?$/)
-  if (profile) return PROFILES[profile[1]](profile[2])
+  if (profile) {
+    const [, kind, id] = profile
+    const names: Record<string, string> = { authors: 'researcher', venues: 'venue', topics: 'topic', papers: 'paper' }
+    return <Suspense key={path} fallback={<Loading pageTitle={`Loading ${names[kind]}`} />}>{PROFILES[kind](id)}</Suspense>
+  }
   if (path === '/network') return <Network search={search} />
   return LISTS[path]?.() ?? <><PageHeader title="Page not found" /><Empty><p>There is no page at this address.</p><a className="button" href="/">Open the overview</a></Empty></>
 }
 
 export default function App() {
-  const [route, setRoute] = useState(() => ({ path: location.pathname, search: location.search }))
+  const [route, setRoute] = useState(() => ({ path: currentPath(), search: location.search }))
   const [menu, setMenu] = useState(false)
   const [command, setCommand] = useState(false)
   const [corpus, setCorpus] = useState<Corpus>()
   const [theme, setTheme] = useTheme()
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const menuOpenRef = useRef(menu)
+  useEffect(() => {
+    menuOpenRef.current = menu
+  }, [menu])
 
   useEffect(() => {
     const controller = new AbortController()
     api.overview(controller.signal).then(setCorpus).catch(() => {})
     const shortcut = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setCommand(c => !c) }
-      if (e.key === 'Escape') setMenu(false)
+      if (e.key === 'Escape' && menuOpenRef.current) {
+        setMenu(false)
+        const button = menuButtonRef.current
+        if (button && getComputedStyle(button).display !== 'none') button.focus()
+      }
     }
     document.addEventListener('keydown', shortcut)
     return () => { controller.abort(); document.removeEventListener('keydown', shortcut) }
@@ -72,7 +88,7 @@ export default function App() {
 
   useEffect(() => {
     const change = () => {
-      setRoute({ path: location.pathname, search: location.search })
+      setRoute({ path: currentPath(), search: location.search })
       setMenu(false)
       window.scrollTo(0, 0)
     }
@@ -84,8 +100,7 @@ export default function App() {
       const url = new URL(link.href)
       if (url.origin !== location.origin || url.hash) return
       e.preventDefault()
-      history.pushState({}, '', url.pathname + url.search)
-      change()
+      navigate(url.pathname + url.search)
     }
 
     window.addEventListener('popstate', change)
@@ -110,7 +125,7 @@ export default function App() {
           <div className="sidebar-top">
             <a className="brand" href="/">DBLP <span>Explorer</span></a>
             <button type="button" className="plain" onClick={() => setCommand(true)} aria-haspopup="dialog">Search</button>
-            <button type="button" className="plain" aria-expanded={menu} aria-controls="navigation" onClick={() => setMenu(!menu)}>{menu ? 'Close' : 'Menu'}</button>
+            <button ref={menuButtonRef} type="button" className="plain" aria-expanded={menu} aria-controls="navigation" onClick={() => setMenu(!menu)}>{menu ? 'Close' : 'Menu'}</button>
           </div>
           <div className="sidebar-body" id="navigation">
             <nav aria-label="Main">
@@ -118,7 +133,7 @@ export default function App() {
                 <div key={i}>
                   {group.title && <p>{group.title}</p>}
                   {group.links.map(({ path, label }) => (
-                    <a key={path} href={path} aria-current={(path === '/' ? route.path === '/' : route.path.startsWith(path)) ? 'page' : undefined}>{label}</a>
+                    <a key={path} href={path} aria-current={(route.path === path || (path !== '/' && route.path.startsWith(path + '/'))) ? 'page' : undefined}>{label}</a>
                   ))}
                 </div>
               ))}

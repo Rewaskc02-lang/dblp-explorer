@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import * as d3 from 'd3'
 import type { Graph, GraphNode } from '../api'
 import { count, full } from '../lib/format'
+import { nameIncludes } from '../lib/nameMatch'
+import { papersWithCenter } from '../lib/network'
 import { Name } from './Page'
 
 type Node = GraphNode & d3.SimulationNodeDatum
@@ -62,11 +64,7 @@ export function NetworkGraph({ graph, highlight = '', compact = false, onCenterN
   const [tip, setTip] = useState<{ title: string; lines: string[]; x: number; y: number }>()
   const height = compact ? 400 : width < 600 ? 460 : 580
 
-  const shared = new Map<string, number>()
-  graph.edges.forEach(e => {
-    if (e.source === graph.center_id) shared.set(e.target, e.weight)
-    if (e.target === graph.center_id) shared.set(e.source, e.weight)
-  })
+  const shared = papersWithCenter(graph)
   const names = new Map(graph.nodes.map(n => [n.id, n.name]))
 
   useEffect(() => {
@@ -153,8 +151,8 @@ export function NetworkGraph({ graph, highlight = '', compact = false, onCenterN
   // Fade everything outside the chosen group or the typed name.
   useEffect(() => {
     const members = group === undefined ? undefined : new Set(graph.nodes.filter(n => n.community_id === group).map(n => n.id))
-    const text = highlight.trim().toLowerCase()
-    const hidden = (id: string) => Boolean((members && !members.has(id)) || (text && !names.get(id)?.toLowerCase().includes(text)))
+    const text = highlight.trim()
+    const hidden = (id: string) => Boolean((members && !members.has(id)) || (text && !nameIncludes(names.get(id) ?? '', text)))
     const root = d3.select(svg.current)
     root.selectAll<SVGElement, Node>('.node, .node-name').classed('is-hidden', n => hidden(n.id)).classed('is-selected', n => n.id === selected)
     root.selectAll<SVGLineElement, Edge>('.edge').classed('is-hidden', e => hidden(byId(e.source)) || hidden(byId(e.target)))

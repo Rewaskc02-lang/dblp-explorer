@@ -64,7 +64,7 @@ python scripts/build_intelligence_tables.py
 
 ## The assistant
 
-Without any setup the assistant answers a fixed set of questions: counts, rankings, trends and coauthors.
+Without any setup the assistant answers a fixed set of questions: counts, rankings, trends and coauthors. Years can be given as a year, a range or a decade, as in "Top venues in the 1990s".
 
 For questions in your own words, copy `.env.example` to `.env` and add a [Groq](https://console.groq.com) API key. The model writes a SQL query, the backend checks that it only reads six DBLP tables, and the answer is written from the result. Your question and the matching records are sent to Groq. Its free plan allowed 100 requests a day when this was written, which is about 50 questions. After that the assistant goes back to the fixed set.
 
@@ -92,7 +92,7 @@ The API opens the database read-only. [The architecture notes](docs/architecture
 - DBLP adds papers for years after they appear, so the newest years are incomplete. The charts mark them or leave them out.
 - "Papers about ..." questions search by meaning and keywords only with the author's own database file, because the search index is tied to it. With the sample or a database you build, they find titles that contain every word of the topic.
 - A model can write a wrong query. Check the query shown under the answer.
-- Tested on Windows and, through GitHub Actions, on Ubuntu. Not tested on macOS.
+- The sample setup is tested on Ubuntu, Windows, and macOS.
 
 On [DBLP-QA](https://ceur-ws.org/Vol-4187/short-06.pdf), 50 questions about what papers say, the title search put the right paper first for 9. The authors' own system, which also searches abstracts, did so for 44. [The report](reports/dblp_qa_benchmark_comparison.md) explains why.
 

@@ -123,7 +123,7 @@ def _select(sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
 
 
 def resolve_entity(kind: EntityKind, exact_name: str) -> list[Evidence]:
-    """Case-insensitive exact match only; similar names are never substituted."""
+    """Match the whole name, ignoring accents only if the original spelling is absent."""
     if not exact_name.strip() or len(exact_name) > 300:
         return []
     if kind == 'author':
@@ -131,11 +131,21 @@ def resolve_entity(kind: EntityKind, exact_name: str) -> list[Evidence]:
         rows = _select(
             'SELECT author_id, name FROM authors WHERE lower(trim(name)) = lower(trim(?)) '
             'ORDER BY author_id LIMIT 21', (exact_name,))
+        if not rows:
+            rows = _select(
+                'SELECT author_id, name FROM authors '
+                'WHERE lower(strip_accents(trim(name))) = lower(strip_accents(trim(?))) '
+                'ORDER BY author_id LIMIT 21', (exact_name,))
     elif kind == 'venue':
         require_fields('venues', {'venue_id', 'name'})
         rows = _select(
             'SELECT venue_id, name FROM venues WHERE lower(trim(name)) = lower(trim(?)) '
             'ORDER BY venue_id LIMIT 21', (exact_name,))
+        if not rows:
+            rows = _select(
+                'SELECT venue_id, name FROM venues '
+                'WHERE lower(strip_accents(trim(name))) = lower(strip_accents(trim(?))) '
+                'ORDER BY venue_id LIMIT 21', (exact_name,))
     else:
         raise ValueError('Unsupported entity kind')
     if len(rows) > MAX_RESULT_ROWS:
@@ -145,7 +155,7 @@ def resolve_entity(kind: EntityKind, exact_name: str) -> list[Evidence]:
 
 def publication_count(kind: EntityKind, entity_id: int,
                       year_from: int | None = None,
-                      year_to: int | None = None) -> Evidence:
+                      year_to: int | None = None, *, venue_id: int | None = None) -> Evidence:
     if year_from is not None and year_to is not None and year_from > year_to:
         raise ValueError('The starting year must not exceed the ending year')
     require_fields('publications', {'publication_id', 'year', 'venue_id'})
@@ -165,6 +175,13 @@ def publication_count(kind: EntityKind, entity_id: int,
     else:
         raise ValueError('Unsupported entity kind')
     filters: dict[str, Any] = {'entity_id': entity_id}
+    if venue_id is not None:
+        if kind != 'author':
+            raise ValueError('Venue filtering requires an author')
+        where_parts.append('p.venue_id=?')
+        params.append(venue_id)
+        filters['venue_id'] = venue_id
+        description += ' and venue ID'
     if year_from is not None:
         where_parts.append('p.year >= ?'); params.append(year_from)
         filters['year_from_inclusive'] = year_from
@@ -178,15 +195,56 @@ def publication_count(kind: EntityKind, entity_id: int,
     return Evidence('calculation', row, description, filters)
 
 
-def corpus_count() -> Evidence:
-    require_fields('publications', {'publication_id'})
-    row = _select('SELECT count(*) AS publication_count FROM publications')[0]
-    return Evidence('calculation', row,
-                    'COUNT(*) over every stored publication row, including empty-title rows', {})
+def corpus_count(year_from: int | None = None, year_to: int | None = None,
+                 paper_type: str | None = None) -> Evidence:
+    if year_from is not None and year_to is not None and year_from > year_to:
+        raise ValueError('The starting year must not exceed the ending year')
+    conditions = []
+    params = []
+    filters = {}
+    if year_from is not None:
+        conditions.append('year >= ?')
+        params.append(year_from)
+        filters['year_from_inclusive'] = year_from
+    if year_to is not None:
+        conditions.append('year <= ?')
+        params.append(year_to)
+        filters['year_to_inclusive'] = year_to
+    has_years = bool(conditions)
+    fields = {'publication_id', 'year'} if has_years else {'publication_id'}
+    if paper_type is not None:
+        record_type = {'conference': 'inproceedings', 'journal': 'article'}[paper_type]
+        fields.add('type')
+        conditions.append('type = ?')
+        params.append(record_type)
+        filters['type'] = record_type
+    require_fields('publications', fields)
+    where = ' WHERE ' + ' AND '.join(conditions) if conditions else ''
+    row = _select('SELECT count(*) AS publication_count FROM publications' + where, tuple(params))[0]
+    scope = 'stored publication rows' if has_years else 'every stored publication row'
+    if paper_type is not None:
+        scope = f'stored {paper_type} papers'
+    interval = ' in the requested years' if has_years else ''
+    description = f'COUNT(*) over {scope}{interval}, including empty-title rows'
+    return Evidence('calculation', row, description, filters)
+
+
+def entity_count(kind: EntityKind | Literal['topic']) -> Evidence:
+    if kind == 'topic':
+        require_fields('topics', {'topic_id'}, label=TITLE_CLASSIFICATION_LABEL)
+        row = _select('SELECT count(*) AS topic_count FROM topics')[0]
+        return Evidence('calculation', row, f'COUNT(*) over project topics: {TITLE_CLASSIFICATION_LABEL}',
+                        {'classification_label': TITLE_CLASSIFICATION_LABEL})
+    table, id_field, sql = {
+        'author': ('authors', 'author_id', 'SELECT count(*) AS author_count FROM authors'),
+        'venue': ('venues', 'venue_id', 'SELECT count(*) AS venue_count FROM venues'),
+    }[kind]
+    require_fields(table, {id_field})
+    return Evidence('calculation', _select(sql)[0], f'COUNT(*) over every stored {kind} record', {})
 
 
 def venue_ranking(limit: int = 10, year_from: int | None = None,
-                  year_to: int | None = None) -> Evidence:
+                  year_to: int | None = None, *, author_id: int | None = None) -> Evidence:
     limit = min(max(int(limit), 1), 10)
     if year_from is not None and year_to is not None and year_from > year_to:
         raise ValueError('The starting year must not exceed the ending year')
@@ -195,6 +253,12 @@ def venue_ranking(limit: int = 10, year_from: int | None = None,
     conditions = ['p.venue_id IS NOT NULL']
     params: list[Any] = []
     filters: dict[str, Any] = {'limit': limit}
+    join_author = ''
+    if author_id is not None:
+        require_fields('publication_authors', {'publication_id', 'author_id'})
+        join_author = 'JOIN publication_authors pa ON pa.publication_id=p.publication_id '
+        conditions.append('pa.author_id = ?'); params.append(author_id)
+        filters['author_id'] = author_id
     if year_from is not None:
         conditions.append('p.year >= ?'); params.append(year_from)
         filters['year_from_inclusive'] = year_from
@@ -203,7 +267,7 @@ def venue_ranking(limit: int = 10, year_from: int | None = None,
         filters['year_to_inclusive'] = year_to
     rows = _select(
         'SELECT v.venue_id, v.name, count(DISTINCT p.publication_id) AS publication_count '
-        'FROM publications p JOIN venues v ON v.venue_id=p.venue_id WHERE ' +
+        f'FROM publications p {join_author}JOIN venues v ON v.venue_id=p.venue_id WHERE ' +
         ' AND '.join(conditions) +
         ' GROUP BY v.venue_id, v.name ORDER BY publication_count DESC, v.venue_id LIMIT ?',
         tuple(params + [limit]))
@@ -211,8 +275,23 @@ def venue_ranking(limit: int = 10, year_from: int | None = None,
                     'Distinct DBLP publication count, descending; venue ID breaks ties', filters)
 
 
+def topic_ranking(limit: int = 10) -> Evidence:
+    """Rank project topics by the stored count shown on the Topics page."""
+    limit = min(max(int(limit), 1), 10)
+    require_fields('topics', {'topic_id', 'topic_name', 'publication_count'},
+                   label=TITLE_CLASSIFICATION_LABEL)
+    rows = _select(
+        'SELECT topic_id, topic_name, publication_count FROM topics '
+        'WHERE publication_count IS NOT NULL '
+        'ORDER BY publication_count DESC, topic_id LIMIT ?', (limit,))
+    return Evidence('ranking', {'topics': rows},
+                    'Stored topic publication count, descending; topic ID breaks ties; '
+                    f'label: {TITLE_CLASSIFICATION_LABEL}',
+                    {'limit': limit, 'classification_label': TITLE_CLASSIFICATION_LABEL})
+
+
 def author_ranking(limit: int = 10, year_from: int | None = None,
-                   year_to: int | None = None) -> Evidence:
+                   year_to: int | None = None, *, venue_id: int | None = None) -> Evidence:
     limit = min(max(int(limit), 1), 10)
     if year_from is not None and year_to is not None and year_from > year_to:
         raise ValueError('The starting year must not exceed the ending year')
@@ -222,13 +301,17 @@ def author_ranking(limit: int = 10, year_from: int | None = None,
     conditions = ['a.name IS NOT NULL']
     params: list[Any] = []
     filters: dict[str, Any] = {'limit': limit}
+    if venue_id is not None:
+        require_fields('publications', {'venue_id'})
+        conditions.append('p.venue_id = ?'); params.append(venue_id)
+        filters['venue_id'] = venue_id
     if year_from is not None:
         conditions.append('p.year >= ?'); params.append(year_from)
         filters['year_from_inclusive'] = year_from
     if year_to is not None:
         conditions.append('p.year <= ?'); params.append(year_to)
         filters['year_to_inclusive'] = year_to
-    if year_from is None and year_to is None:
+    if venue_id is None and year_from is None and year_to is None:
         if _uses_verified_repaired_candidate():
             require_repaired_summary_fields('author_stats', {'author_id', 'name', 'publication_count'})
             ranking_sql = (
@@ -238,12 +321,14 @@ def author_ranking(limit: int = 10, year_from: int | None = None,
             query_params: tuple[Any, ...] = (limit,)
             filters['calculation_source'] = 'verified repaired-candidate author_stats; distinct publication IDs'
         else:
-            # Avoid joining all 8.7M publication rows when no year filter is asked.
+            # Aggregate narrow IDs first so names are joined once per author.
             ranking_sql = (
-                'SELECT a.author_id, a.name, count(DISTINCT pa.publication_id) AS publication_count '
-                'FROM authors a JOIN publication_authors pa ON pa.author_id=a.author_id '
-                'WHERE a.name IS NOT NULL GROUP BY a.author_id, a.name '
-                'ORDER BY publication_count DESC, a.author_id LIMIT ?')
+                'WITH counts AS ('
+                'SELECT author_id, count(DISTINCT publication_id) AS publication_count '
+                'FROM publication_authors GROUP BY author_id) '
+                'SELECT a.author_id, a.name, c.publication_count FROM counts c '
+                'JOIN authors a ON a.author_id=c.author_id WHERE a.name IS NOT NULL '
+                'ORDER BY c.publication_count DESC, a.author_id LIMIT ?')
             query_params = (limit,)
     else:
         ranking_sql = (
@@ -297,51 +382,89 @@ def publication_trend(year_from: int | None = None, year_to: int | None = None,
                     'COUNT(DISTINCT publication_id) grouped by stored year; null years excluded', filters)
 
 
-def shared_publications(author_a: int, author_b: int, limit: int = 10) -> Evidence:
+def shared_publications(author_a: int, author_b: int, limit: int = 10, *,
+                        year_from: int | None = None, year_to: int | None = None) -> Evidence:
     if author_a == author_b:
         raise ValueError('A coauthor comparison needs two different author records')
+    if year_from is not None and year_to is not None and year_from > year_to:
+        raise ValueError('The starting year must not exceed the ending year')
     limit = min(max(int(limit), 1), 10)
     require_fields('publication_authors', {'publication_id', 'author_id'})
     require_fields('publications', {'publication_id', 'db_key', 'title', 'year'})
-    count_row = _select(
-        'SELECT count(DISTINCT p.publication_id) AS shared_count FROM publications p '
-        'JOIN publication_authors a ON a.publication_id=p.publication_id '
-        'JOIN publication_authors b ON b.publication_id=p.publication_id '
-        'WHERE a.author_id=? AND b.author_id=?', (author_a, author_b))[0]
+    filters: dict[str, Any] = {'author_ids': [author_a, author_b], 'limit': limit,
+                               'qualification': AUTHOR_IDENTITY_NOTE}
+    params = [author_a, author_b]
+    shared = (' FROM publications p '
+              'JOIN publication_authors a ON a.publication_id=p.publication_id '
+              'JOIN publication_authors b ON b.publication_id=p.publication_id '
+              'WHERE a.author_id=? AND b.author_id=?')
+    if year_from is not None:
+        shared += ' AND p.year >= ?'
+        params.append(year_from)
+        filters['year_from_inclusive'] = year_from
+    if year_to is not None:
+        shared += ' AND p.year <= ?'
+        params.append(year_to)
+        filters['year_to_inclusive'] = year_to
+    count_row = _select('SELECT count(DISTINCT p.publication_id) AS shared_count' + shared,
+                        tuple(params))[0]
     rows = _select(
-        'SELECT p.publication_id, p.db_key, p.title, p.year FROM publications p '
-        'JOIN publication_authors a ON a.publication_id=p.publication_id '
-        'JOIN publication_authors b ON b.publication_id=p.publication_id '
-        'WHERE a.author_id=? AND b.author_id=? '
-        'GROUP BY p.publication_id, p.db_key, p.title, p.year '
+        'SELECT p.publication_id, p.db_key, p.title, p.year' + shared +
+        ' GROUP BY p.publication_id, p.db_key, p.title, p.year '
         'ORDER BY p.year DESC NULLS LAST, p.publication_id LIMIT ?',
-        (author_a, author_b, limit))
+        (*params, limit))
     return Evidence('shared_publications', {'publications': rows,
                                              'shared_count': int(count_row['shared_count'])},
-                    'Distinct publication records shared by the two matched author IDs',
-                    {'author_ids': [author_a, author_b], 'limit': limit,
-                     'qualification': AUTHOR_IDENTITY_NOTE})
+                    'Distinct publication records shared by the two matched author IDs', filters)
 
 
-def author_collaborators(author_id: int, limit: int = 10) -> Evidence:
+def coauthor_count(author_id: int) -> Evidence:
+    """Count each other author once across all papers shared with this author."""
+    require_fields('publication_authors', {'publication_id', 'author_id'})
+    row = _select(
+        'SELECT count(DISTINCT pb.author_id) AS coauthor_count '
+        'FROM publication_authors pa '
+        'JOIN publication_authors pb ON pb.publication_id=pa.publication_id '
+        'WHERE pa.author_id=? AND pb.author_id<>pa.author_id',
+        (author_id,))[0]
+    return Evidence('calculation', row,
+                    'Distinct author IDs sharing a publication with the resolved author, excluding that author',
+                    {'author_id': author_id, 'qualification': AUTHOR_IDENTITY_NOTE})
+
+
+def author_collaborators(author_id: int, limit: int = 10, *,
+                         year_from: int | None = None, year_to: int | None = None) -> Evidence:
     """Rank collaborators by distinct shared DBLP publication records."""
+    if year_from is not None and year_to is not None and year_from > year_to:
+        raise ValueError('The starting year must not exceed the ending year')
     limit = min(max(int(limit), 1), 10)
     require_fields('publication_authors', {'publication_id', 'author_id'})
     require_fields('publications', {'publication_id'})
     require_fields('authors', {'author_id', 'name'})
+    filters = {'author_ids': [author_id], 'limit': limit, 'qualification': AUTHOR_IDENTITY_NOTE}
+    where = 'WHERE pa.author_id=? AND co.name IS NOT NULL'
+    params = [author_id]
+    if year_from is not None or year_to is not None:
+        require_fields('publications', {'year'})
+    if year_from is not None:
+        where += ' AND p.year >= ?'
+        params.append(year_from)
+        filters['year_from_inclusive'] = year_from
+    if year_to is not None:
+        where += ' AND p.year <= ?'
+        params.append(year_to)
+        filters['year_to_inclusive'] = year_to
     rows = _select(
         'SELECT co.author_id, co.name, count(DISTINCT p.publication_id) AS shared_publications '
         'FROM publication_authors pa '
         'JOIN publication_authors pb ON pb.publication_id=pa.publication_id AND pb.author_id<>pa.author_id '
         'JOIN publications p ON p.publication_id=pa.publication_id '
         'JOIN authors co ON co.author_id=pb.author_id '
-        'WHERE pa.author_id=? AND co.name IS NOT NULL '
-        'GROUP BY co.author_id, co.name ORDER BY shared_publications DESC, co.author_id LIMIT ?',
-        (author_id, limit))
+        + where + ' GROUP BY co.author_id, co.name ORDER BY shared_publications DESC, co.author_id LIMIT ?',
+        (*params, limit))
     return Evidence('collaborators', {'collaborators': rows},
                     'Distinct DBLP publication records shared by each collaborator and the resolved author ID',
-                    {'author_ids': [author_id], 'limit': limit,
-                     'qualification': AUTHOR_IDENTITY_NOTE})
+                    filters)
 
 
 def exact_title(title: str) -> list[Evidence]:
@@ -441,6 +564,22 @@ def planned_database_query(plan: dict[str, Any]) -> Evidence:
     )
 
 
+def oldest_author_publications(author_id: int, *, first_year_only: bool = False) -> Evidence:
+    """Return up to ten dated papers, preserving ties within the earliest year."""
+    require_fields('publication_authors', {'publication_id', 'author_id'})
+    require_fields('publications', {'publication_id', 'db_key', 'title', 'year'})
+    earliest = 'QUALIFY p.year = min(p.year) OVER () ' if first_year_only else ''
+    rows = _select(
+        'SELECT DISTINCT p.publication_id, p.db_key, p.title, p.year '
+        'FROM publication_authors pa JOIN publications p ON p.publication_id=pa.publication_id '
+        'WHERE pa.author_id=? AND p.year IS NOT NULL ' + earliest +
+        'ORDER BY p.year, p.publication_id LIMIT 10', (author_id,))
+    return Evidence('oldest_author_publications', {'publications': rows},
+                    'Dated records for the exact author ID in ascending year and publication ID order',
+                    {'author_ids': [author_id], 'year_nulls': 'excluded', 'first_year_only': first_year_only,
+                     'limit': 10, 'qualification': AUTHOR_IDENTITY_NOTE})
+
+
 def latest_author_publications(author_id: int, limit: int = 10) -> Evidence:
     """Return all top-year papers for an exact author ID (year is not a date)."""
     limit = min(max(int(limit), 1), 10)
@@ -462,6 +601,48 @@ def latest_author_publications(author_id: int, limit: int = 10) -> Evidence:
         'latest_author_publications', {'publication_year': latest_year, 'publications': rows},
         'Maximum non-null stored publication year among records linked to the exact author ID; year does not establish when the work was performed',
         {'author_id': author_id, 'year_nulls': 'excluded', 'tie_limit': limit})
+
+
+def newest_venue_publications(venue_id: int, limit: int = 10, *,
+                              year_from: int | None = None, year_to: int | None = None) -> Evidence:
+    """List the newest dated papers of an exact venue ID in the requested period."""
+    if year_from is not None and year_to is not None and year_from > year_to:
+        raise ValueError('The starting year must not exceed the ending year')
+    limit = min(max(int(limit), 1), 10)
+    require_fields('publications', {'publication_id', 'db_key', 'title', 'year', 'venue_id'})
+    filters = {'venue_id': venue_id, 'year_nulls': 'excluded', 'limit': limit}
+    where = 'WHERE venue_id=? AND year IS NOT NULL'
+    params = [venue_id]
+    if year_from is not None:
+        where += ' AND year >= ?'
+        params.append(year_from)
+        filters['year_from_inclusive'] = year_from
+    if year_to is not None:
+        where += ' AND year <= ?'
+        params.append(year_to)
+        filters['year_to_inclusive'] = year_to
+    rows = _select(
+        'SELECT publication_id, db_key, title, year FROM publications ' + where +
+        ' ORDER BY year DESC, publication_id LIMIT ?', (*params, limit))
+    return Evidence('newest_venue_publications', {'publications': rows},
+                    'Dated records for the exact venue ID, newest stored year first; publication ID breaks ties',
+                    filters)
+
+
+def newest_author_publications(author_id: int, limit: int = 10) -> Evidence:
+    """List the newest dated papers of an exact author ID over all years."""
+    limit = min(max(int(limit), 1), 10)
+    require_fields('publication_authors', {'publication_id', 'author_id'})
+    require_fields('publications', {'publication_id', 'db_key', 'title', 'year'})
+    rows = _select(
+        'SELECT DISTINCT p.publication_id, p.db_key, p.title, p.year '
+        'FROM publication_authors pa JOIN publications p ON p.publication_id=pa.publication_id '
+        'WHERE pa.author_id=? AND p.year IS NOT NULL '
+        'ORDER BY p.year DESC, p.publication_id LIMIT ?', (author_id, limit))
+    return Evidence('newest_author_publications', {'publications': rows},
+                    'Dated publication records linked to the exact author ID, newest stored year first; publication ID breaks ties',
+                    {'author_ids': [author_id], 'year_nulls': 'excluded', 'limit': limit,
+                     'qualification': AUTHOR_IDENTITY_NOTE})
 
 
 def title_classification(topic_name: str, year_from: int | None = None,

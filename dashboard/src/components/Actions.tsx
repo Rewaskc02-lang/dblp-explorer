@@ -30,7 +30,7 @@ export function CopyLinkButton() {
 
 export const PrintButton = () => <button type="button" onClick={() => window.print()}>Print</button>
 
-export function CsvButton<T>({ name, rows, columns }: { name: string; rows: T[]; columns: CsvColumn<T>[] }) {
+export function CsvButton<T>({ name, rows, columns, label = 'Export CSV' }: { name: string; rows: T[]; columns: CsvColumn<T>[]; label?: string }) {
   const download = () => {
     const url = URL.createObjectURL(new Blob([csvText(rows, columns)], { type: 'text/csv;charset=utf-8' }))
     const link = document.createElement('a')
@@ -39,5 +39,5 @@ export function CsvButton<T>({ name, rows, columns }: { name: string; rows: T[];
     link.click()
     URL.revokeObjectURL(url)
   }
-  return <button type="button" onClick={download} disabled={!rows.length}>Export CSV</button>
+  return <button type="button" onClick={download} disabled={!rows.length}>{label}</button>
 }
